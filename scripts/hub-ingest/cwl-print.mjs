@@ -232,6 +232,15 @@ function canonicalizeControlStmts(stmts) {
  * @param {unknown} value
  * @returns {string}
  */
+/** RFC 0046: print a declared value shape back to its binding type clause. */
+export function printValueShape(shape) {
+  const req = shape.required ? " required" : "";
+  if (shape.kind === "enum") return `enum(${shape.enum.map((v) => printCwlLiteral(v)).join(", ")})${req}`;
+  // pattern prints verbatim, matching the parser (regex text, no escape processing).
+  const args = ["min", "max", "pattern"].filter((k) => shape[k] !== undefined).map((k) => (k === "pattern" ? `pattern="${shape.pattern}"` : `${k}=${printCwlLiteral(shape[k])}`));
+  return `${shape.kind}${args.length ? `(${args.join(", ")})` : ""}${req}`;
+}
+
 export function printCwlLiteral(value) {
   if (value === null) return "null";
   if (typeof value === "boolean" || typeof value === "number") return String(value);
@@ -606,11 +615,14 @@ export function printCwlModule(mod, opts = {}) {
       }
     }
     const queryDefaults = route.handlerQueryDefaults ?? {};
+    const valueShapes = route.valueShapes ?? { query: {}, body: {} };
     for (const name of route.handlerQueryParams ?? []) {
+      const shape = valueShapes.query[name];
+      const decl = shape ? `query ${name}: ${printValueShape(shape)}` : `query ${name}`;
       if (Object.prototype.hasOwnProperty.call(queryDefaults, name)) {
-        lines.push(`  query ${name} = ${printCwlLiteral(queryDefaults[name])};`);
+        lines.push(`  ${decl} = ${printCwlLiteral(queryDefaults[name])};`);
       } else {
-        lines.push(`  query ${name};`);
+        lines.push(`  ${decl};`);
       }
     }
     for (const name of route.handlerHeaders ?? []) {
@@ -627,7 +639,8 @@ export function printCwlModule(mod, opts = {}) {
       lines.push(`  multipart file ${name};`);
     }
     for (const name of route.handlerBodyParams ?? []) {
-      lines.push(`  body ${name};`);
+      const shape = valueShapes.body[name];
+      lines.push(shape ? `  body ${name}: ${printValueShape(shape)};` : `  body ${name};`);
     }
     for (const h of route.responseHeaders ?? []) {
       if (Object.prototype.hasOwnProperty.call(h, "default")) {
@@ -789,6 +802,7 @@ export function canonicalizeCwlModule(mod) {
         values: p.values ? [...p.values] : null,
       })),
       handlerBodyParams: [...(r.handlerBodyParams ?? [])],
+      valueShapes: r.valueShapes ? { query: { ...r.valueShapes.query }, body: { ...r.valueShapes.body } } : undefined,
       handlerMultipartFields: [...(r.handlerMultipartFields ?? [])],
       handlerMultipartFiles: [...(r.handlerMultipartFiles ?? [])],
       responseStatus: r.redirect?.path ? null : (r.responseStatus ?? null),

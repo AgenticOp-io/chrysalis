@@ -25,10 +25,65 @@ const HOLE_RE = /^hole\s+([a-zA-Z0-9_:.-]+)(?:\s+"([^"]*)")?\s*;/;
 const USE_PRESET_RE = /^use\s+(json|urlencoded)\s*;$/i;
 const USE_AUTH_RE = /^use\s+auth\s+(session|bearer)\s*;$/i;
 const PARAM_RE = /^param\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:=\s*(.+?))?\s*;$/;
-const QUERY_RE = /^query\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:=\s*(.+?))?\s*;$/;
+const QUERY_RE = /^query\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*(?::\s*(string|int|bool|enum)\s*(?:\((.*)\))?\s*(required)?)?\s*(?:=\s*(.+?))?\s*;$/;
 const HEADER_RE = /^header\s+([A-Za-z][A-Za-z0-9_-]*)\s*;$/;
 const COOKIE_RE = /^cookie\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*;$/;
-const BODY_RE = /^body\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*;$/;
+const BODY_RE = /^body\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*(?::\s*(string|int|bool|enum)\s*(?:\((.*)\))?\s*(required)?)?\s*;$/;
+/** RFC 0046: split shape args on commas outside double-quoted strings. */
+function splitShapeArgs(text) {
+  const out = [];
+  let cur = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      cur += c;
+      if (c === "\\") cur += text[++i] ?? "";
+      else if (c === '"') quoted = false;
+      continue;
+    }
+    if (c === '"') quoted = true;
+    if (c === ",") {
+      out.push(cur.trim());
+      cur = "";
+      continue;
+    }
+    cur += c;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+/** RFC 0046: value shape from a binding's type clause; null when malformed (keeps today's meaning). */
+export function parseValueShape(kind, argText, required) {
+  const shape = { kind };
+  const parts = splitShapeArgs(argText ?? "");
+  if (kind === "enum") {
+    if (parts.length === 0) return null;
+    shape.enum = [];
+    for (const part of parts) {
+      const lit = parseCwlLiteral(part);
+      if (!lit.ok) return null;
+      shape.enum.push(lit.value);
+    }
+  } else {
+    for (const part of parts) {
+      const kv = /^(min|max|pattern)\s*=\s*(.+)$/.exec(part);
+      if (!kv) return null;
+      // pattern is a regex: keep its text verbatim (parseCwlLiteral drops backslash escapes like \w).
+      if (kv[1] === "pattern") {
+        const raw = /^"(.*)"$/.exec(kv[2]);
+        if (!raw) return null;
+        shape.pattern = raw[1];
+        continue;
+      }
+      const lit = parseCwlLiteral(kv[2]);
+      if (!lit.ok) return null;
+      shape[kv[1]] = lit.value;
+    }
+  }
+  if (required) shape.required = true;
+  return shape;
+}
 /** RFC-0026: multipart field/file part bindings (not invent upload middleware). */
 const MULTIPART_FIELD_RE = /^multipart\s+field\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*;$/;
 const MULTIPART_FILE_RE = /^multipart\s+file\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*;$/;
@@ -1685,6 +1740,8 @@ export function parseCwlModule(source, file) {
     /** @type {Array<{ name: string, purpose: string, values: string[] | null }>} */
     const handlerCookiePurposes = [];
     const handlerBodyParams = [];
+    /** RFC 0046: declared value shapes, keyed by binding name. */
+    const handlerValueShapes = { query: {}, body: {} };
     /** @type {string[]} */
     const handlerMultipartFields = [];
     /** @type {string[]} */
@@ -1791,6 +1848,7 @@ export function parseCwlModule(source, file) {
       body: bodyBindingsForReturn(),
       pathDefaults: handlerPathDefaults,
       queryDefaults: handlerQueryDefaults,
+      valueShapes: handlerValueShapes,
     });
     while (i < lines.length) {
       const inner = lines[i].trim();
@@ -1942,7 +2000,13 @@ export function parseCwlModule(source, file) {
       if (qm) {
         if (!handlerQueryParams.includes(qm[1])) handlerQueryParams.push(qm[1]);
         if (qm[2] !== undefined) {
-          const lit = parseCwlLiteral(qm[2]);
+          const shape = parseValueShape(qm[2], qm[3], qm[4]);
+          // RFC 0046: a malformed shape is a hole, never a silent drop (that would disable the check).
+          if (shape) handlerValueShapes.query[qm[1]] = shape;
+          else attachmentHoles.push(`shape-malformed:${qm[1]}`);
+        }
+        if (qm[5] !== undefined) {
+          const lit = parseCwlLiteral(qm[5]);
           if (lit.ok) handlerQueryDefaults[qm[1]] = lit.value;
         }
         continue;
@@ -1975,6 +2039,11 @@ export function parseCwlModule(source, file) {
       const bm = BODY_RE.exec(inner);
       if (bm) {
         if (!handlerBodyParams.includes(bm[1])) handlerBodyParams.push(bm[1]);
+        if (bm[2] !== undefined) {
+          const shape = parseValueShape(bm[2], bm[3], bm[4]);
+          if (shape) handlerValueShapes.body[bm[1]] = shape;
+          else attachmentHoles.push(`shape-malformed:${bm[1]}`);
+        }
         continue;
       }
       const mpf = MULTIPART_FIELD_RE.exec(inner);
@@ -2169,6 +2238,7 @@ export function parseCwlModule(source, file) {
           body: bodyBindingsForReturn(),
           pathDefaults: handlerPathDefaults,
           queryDefaults: handlerQueryDefaults,
+          valueShapes: handlerValueShapes,
         });
         if (parsed.ok) loadBody = parsed.body;
         else loadBody = { kind: "hole", reason: `cwl:${parsed.error}` };
@@ -2301,6 +2371,7 @@ export function parseCwlModule(source, file) {
           body: bodyBindingsForReturn(),
           pathDefaults: handlerPathDefaults,
           queryDefaults: handlerQueryDefaults,
+          valueShapes: handlerValueShapes,
         });
         if (parsed.ok) {
           body = parsed.body;
@@ -2364,6 +2435,7 @@ export function parseCwlModule(source, file) {
       handlerPathDefaults,
       handlerQueryParams,
       handlerQueryDefaults,
+      valueShapes: handlerValueShapes,
       handlerHeaders,
       handlerCookies,
       handlerCookiePurposes,
