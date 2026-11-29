@@ -59,7 +59,8 @@ const reportPath = join(repoRoot, "reports/wisp/wisp-cwl-one-pass.json");
 function run(command, args, env = {}) {
   let executable = command;
   let commandArgs = args;
-  if (command === "pnpm" && process.env.npm_execpath) {
+  // npm_execpath is npm's CLI when run via `npm run`; only reuse it when it is pnpm.
+  if (command === "pnpm" && /pnpm/i.test(process.env.npm_execpath ?? "")) {
     executable = process.execPath;
     commandArgs = [process.env.npm_execpath, ...args];
   } else if (process.platform === "win32" && command === "pnpm") {
