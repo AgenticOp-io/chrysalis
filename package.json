@@ -188,6 +188,7 @@
     "hub:cwl-phase15-close-smoke": "node scripts/hub-ingest/hub-cwl-phase15-close-smoke.mjs",
     "hub:cwl-data-complete-smoke": "node scripts/hub-ingest/hub-cwl-data-complete-smoke.mjs",
     "hub:cwl-effects-executable-smoke": "node scripts/hub-ingest/hub-cwl-effects-executable-smoke.mjs",
+    "hub:cwl-ai-call-smoke": "node scripts/hub-ingest/hub-cwl-ai-call-smoke.mjs",
     "hub:cwl-cutover-smoke": "node scripts/hub-ingest/hub-cwl-cutover-smoke.mjs",
     "hub:cwl-complete-language-close-smoke": "node scripts/hub-ingest/hub-cwl-complete-language-close-smoke.mjs",
     "hub:cwl-universal-language-program-entry-smoke": "node scripts/hub-ingest/hub-cwl-universal-language-program-entry-smoke.mjs",

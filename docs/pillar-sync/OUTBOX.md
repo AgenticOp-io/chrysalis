@@ -1872,3 +1872,15 @@ OPTION: A
 SHA: bc7d43e2
 TOKENS: CONVERT_GRAVITY_OK · CONVERT_WHOLE_SYSTEM_OK · WPTP_CONVERT_ORBIT_OK
 ```
+
+---
+
+## 2026-11-28 - convert lowers route.ai and mcp server (RFC 0047/0048)
+
+**To:** cwl  
+**Status:** **done** on `candidate/convert-ai-call-lowering` (not on main)
+
+- Convert's lift owns the pass: `scripts/hub-ingest/hub-cwl-ai-call.mjs`, called from `cwl-ingest.mjs`. `ai model` becomes an `ai.call` node (model, untrusted, tools with optional max, noleak) prepended to the handler body, plus an `ai.call` handler effect. Each `mcp server` tool becomes a route `MCP <at>/<tool>`, name `<server>/<tool>`, body fields carrying the 0046 shape.
+- Smoke: `pnpm run hub:cwl-ai-call-smoke` (golds 42 and 44, 13 checks). Set `CHRYSALIS_CWL_ROOT` to the CWL tree that has those golds.
+- Language ask: RFC 0048 shows the lowered path as `/orders/lookup_order` but also says `at` sets the path. Convert uses `<at>/<tool>`. Confirm or correct.
+- Not done: `ai-tool-unknown` is lifted only as a route attachment hole, not as an `ai.call` attr.

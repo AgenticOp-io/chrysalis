@@ -21,6 +21,7 @@ import {
 import { parseCwlModuleResolved, resolveCwlModuleFromPath } from "./cwl-module-graph.mjs";
 import { liftCwlModuleMiddlewareToWebir } from "./hub-cwl-middleware.mjs";
 import { liftCwlAuthPresetsToWebir } from "./hub-cwl-auth-presets.mjs";
+import { cwlAiEffects, liftCwlMcpServers, wrapCwlAiCall } from "./hub-cwl-ai-call.mjs";
 import { cwlEffectsToWebir, wrapCwlCookiePurposes, wrapCwlExecutableEffects } from "./hub-cwl-effects.mjs";
 import { cwlPathParamsForWebir, extractPathParamsFromCwlPath } from "./hub-cwl-path-params.mjs";
 import { appendForeachBindings, wrapWithEarlyGuards } from "./cwl-control-lower.mjs";
@@ -219,7 +220,7 @@ export function liftCwlFileToWebir(opts) {
   if (parsed.moduleAuthUses?.length) {
     liftCwlAuthPresetsToWebir(parsed.moduleAuthUses, { file, builder, wr: wrBuilders, webir });
   }
-  if (parsed.routes.length === 0 && middlewareUseCount === 0) {
+  if (parsed.routes.length === 0 && middlewareUseCount === 0 && !parsed.mcpServers?.length) {
     return { routeCount: 0, astRouteCount: 0, usedAst: false, middlewareUseCount, middlewareRootCount };
   }
 
@@ -450,6 +451,7 @@ export function liftCwlFileToWebir(opts) {
       });
     }
     valueId = wrapCwlExecutableEffects({ data, webir, builder, file }, valueId, r.effects ?? [], loc);
+    valueId = wrapCwlAiCall({ data, webir, builder, file }, valueId, r.ai, loc);
     valueId = wrapCwlCookiePurposes(
       { data, webir, file },
       valueId,
@@ -531,16 +533,18 @@ export function liftCwlFileToWebir(opts) {
         pathParams: cwlPathParamsForWebir(r.path),
       },
       bodyId,
-      handlerEffects: cwlEffectsToWebir(r.effects),
+      handlerEffects: [...cwlEffectsToWebir(r.effects), ...cwlAiEffects(r.ai)],
     });
   }
 
+  const mcpToolCount = liftCwlMcpServers({ webir, builder, wr: wrBuilders, data, file, language }, parsed.mcpServers);
   return {
     routeCount: parsed.routes.length,
     astRouteCount: parsed.routes.length,
     usedAst: true,
     middlewareUseCount,
     middlewareRootCount,
+    mcpToolCount,
   };
 }
 
