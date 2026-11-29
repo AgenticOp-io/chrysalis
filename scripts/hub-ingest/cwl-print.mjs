@@ -444,6 +444,15 @@ export function printCwlModule(mod, opts = {}) {
     lines.push(...printCwlTable(table));
   }
 
+  for (const sv of mod.mcpServers ?? []) {
+    lines.push("");
+    lines.push(`mcp server ${printCwlLiteral(sv.id)} {`);
+    for (const t of sv.tools) {
+      lines.push(`  tool ${t.name}(${t.params.map((p) => `${p.name}: ${printValueShape(p.shape)}`).join(", ")}) -> ${t.result};`);
+    }
+    lines.push("}");
+  }
+
   for (const L of mod.layouts ?? []) {
     lines.push("");
     lines.push(`layout ${L.name} {`);
@@ -510,7 +519,7 @@ export function printCwlModule(mod, opts = {}) {
   }
 
   if (
-    (mod.moduleUses?.length || mod.moduleAuthUses?.length || mod.imports?.length || mod.layouts?.length || mod.tables?.length) &&
+    (mod.moduleUses?.length || mod.moduleAuthUses?.length || mod.imports?.length || mod.layouts?.length || mod.tables?.length || mod.mcpServers?.length) &&
     (mod.routes?.length || mod.components?.length)
   ) {
     lines.push("");
@@ -642,6 +651,14 @@ export function printCwlModule(mod, opts = {}) {
       const shape = valueShapes.body[name];
       lines.push(shape ? `  body ${name}: ${printValueShape(shape)};` : `  body ${name};`);
     }
+    if (route.ai) {
+      const a = route.ai;
+      const clauses = [`ai model ${printCwlLiteral(a.model)}`];
+      if (a.untrusted.length) clauses.push(`untrusted(${a.untrusted.join(", ")})`);
+      if (a.tools.length) clauses.push(`tools(${a.tools.map((t) => (t.max === undefined ? t.name : `${t.name} max=${t.max}`)).join(", ")})`);
+      if (a.noleak.length) clauses.push(`noleak(${a.noleak.join(", ")})`);
+      lines.push(`  ${clauses.join(" ")};`);
+    }
     for (const h of route.responseHeaders ?? []) {
       if (Object.prototype.hasOwnProperty.call(h, "default")) {
         lines.push(`  response-header ${h.name} = ${printCwlLiteral(h.default)};`);
@@ -745,6 +762,7 @@ export function canonicalizeCwlModule(mod) {
     moduleUses: [...(mod.moduleUses ?? [])],
     moduleAuthUses: [...(mod.moduleAuthUses ?? [])],
     imports: [...(mod.imports ?? [])],
+    mcpServers: (mod.mcpServers ?? []).map((sv) => JSON.parse(JSON.stringify(sv))),
     engine: mod.engine ?? null,
     engineHoles: [...(mod.engineHoles ?? [])],
     tables: (mod.tables ?? []).map((table) => ({
@@ -803,6 +821,7 @@ export function canonicalizeCwlModule(mod) {
       })),
       handlerBodyParams: [...(r.handlerBodyParams ?? [])],
       valueShapes: r.valueShapes ? { query: { ...r.valueShapes.query }, body: { ...r.valueShapes.body } } : undefined,
+      ai: r.ai ? { model: r.ai.model, untrusted: [...r.ai.untrusted], tools: r.ai.tools.map((t) => ({ ...t })), noleak: [...r.ai.noleak] } : undefined,
       handlerMultipartFields: [...(r.handlerMultipartFields ?? [])],
       handlerMultipartFiles: [...(r.handlerMultipartFiles ?? [])],
       responseStatus: r.redirect?.path ? null : (r.responseStatus ?? null),

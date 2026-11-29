@@ -28,6 +28,8 @@ const PARAM_RE = /^param\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:=\s*(.+?))?\s*;$/;
 const QUERY_RE = /^query\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*(?::\s*(string|int|bool|enum)\s*(?:\((.*)\))?\s*(required)?)?\s*(?:=\s*(.+?))?\s*;$/;
 const HEADER_RE = /^header\s+([A-Za-z][A-Za-z0-9_-]*)\s*;$/;
 const COOKIE_RE = /^cookie\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*;$/;
+/** RFC 0047: `ai model "<id>" <clauses>;` — one statement per handler. */
+const AI_RE = /^ai\s+model\s+("(?:[^"\\]|\\.)*")\s*(.*);$/;
 const BODY_RE = /^body\s+([a-zA-Z_][a-zA-Z0-9_]*)\s*(?::\s*(string|int|bool|enum)\s*(?:\((.*)\))?\s*(required)?)?\s*;$/;
 /** RFC 0046: split shape args on commas outside double-quoted strings. */
 function splitShapeArgs(text) {
@@ -1277,6 +1279,67 @@ function parseCwlObjectEntries(objectExpr, bindings) {
   return { ok: true, entries };
 }
 
+/** RFC 0048: split on commas at paren depth 0 and outside quotes. */
+function splitTopLevel(text) {
+  const out = [];
+  let cur = "", depth = 0, quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) { cur += c; if (c === "\\") cur += text[++i] ?? ""; else if (c === '"') quoted = false; continue; }
+    if (c === '"') quoted = true;
+    else if (c === "(") depth++;
+    else if (c === ")") depth--;
+    else if (c === "," && depth === 0) { out.push(cur.trim()); cur = ""; continue; }
+    cur += c;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+}
+/** RFC 0048: `tool <name>(<params>) -> <result>;` — null when malformed. */
+function parseMcpTool(inner) {
+  const m = /^tool\s+([a-zA-Z_]\w*)\s*\((.*)\)\s*->\s*([a-zA-Z_]\w*)\s*;$/.exec(inner);
+  if (!m) return null;
+  const params = [];
+  for (const part of splitTopLevel(m[2])) {
+    const pm = /^([a-zA-Z_]\w*)\s*:\s*(string|int|bool|enum)\s*(?:\((.*)\))?\s*(required)?$/.exec(part);
+    const shape = pm && parseValueShape(pm[2], pm[3], Boolean(pm[4]));
+    if (!shape || params.some((p) => p.name === pm[1])) return null;
+    params.push({ name: pm[1], shape });
+  }
+  return { name: m[1], params, result: m[3] };
+}
+/**
+ * RFC 0047: parse the clauses after `ai model "<id>"`. Null when malformed, so the
+ * route holds `ai-malformed` instead of silently dropping the declaration.
+ * @param {string} modelRaw
+ * @param {string} rest
+ */
+function parseAiStatement(modelRaw, rest) {
+  const lit = parseCwlLiteral(modelRaw);
+  if (!lit.ok || typeof lit.value !== "string" || lit.value === "") return null;
+  /** @type {{ model: string, untrusted: string[], tools: Array<{ name: string, max?: number }>, noleak: string[] }} */
+  const out = { model: lit.value, untrusted: [], tools: [], noleak: [] };
+  const clauseRe = /(untrusted|tools|noleak)\(([^()]*)\)/g;
+  for (const [, kind, body] of rest.matchAll(clauseRe)) {
+    for (const raw of body.trim() === "" ? [] : body.split(",")) { // empty clause = empty list
+      const arg = raw.trim();
+      if (kind === "tools") {
+        const tm = /^([a-zA-Z_]\w*)(?:\s+max=(\d+))?$/.exec(arg);
+        if (!tm) return null;
+        const max = tm[2] === undefined ? undefined : Number(tm[2]);
+        if (max !== undefined && (max < 1 || max > 1_000_000)) return null;
+        if (!out.tools.some((t) => t.name === tm[1])) out.tools.push(max === undefined ? { name: tm[1] } : { name: tm[1], max });
+      } else {
+        if (!/^[a-zA-Z_]\w*$/.test(arg)) return null;
+        const list = kind === "untrusted" ? out.untrusted : out.noleak;
+        if (!list.includes(arg)) list.push(arg);
+      }
+    }
+  }
+  if (rest.replace(clauseRe, "").trim() !== "") return null;
+  return out;
+}
+
 /**
  * @param {string} effectsRaw
  * @returns {string[]}
@@ -1580,6 +1643,8 @@ export function parseCwlModule(source, file) {
   const dnaHoles = [];
   /** @type {Array<{ method: string, path: string, pathParams: string[], name: string, line: number, character?: number, endCharacter?: number, effects: string[], handlerPathParams: string[], handlerQueryParams: string[], handlerHeaders: string[], handlerCookies: string[], handlerBodyParams: string[], responseStatus: number | null, body: object }>} */
   const routes = [];
+  /** RFC 0048: declared MCP servers (tools as routes). */
+  const mcpServers = [];
   let i = 0;
   while (i < lines.length) {
     const rawLine = lines[i];
@@ -1662,6 +1727,23 @@ export function parseCwlModule(source, file) {
       engineHoles.push(moduleHole[1]);
       continue;
     }
+    const mcpM = /^mcp\s+server\s+("(?:[^"\\]|\\.)*")\s*\{$/.exec(line);
+    if (mcpM) {
+      const lit = parseCwlLiteral(mcpM[1]);
+      const server = { id: lit.ok ? lit.value : "", tools: [], holes: lit.ok && lit.value ? [] : ["mcp-malformed"] };
+      while (i < lines.length && lines[i].trim() !== "}") {
+        const t = lines[i].trim();
+        i += 1;
+        if (!t) continue;
+        const tool = parseMcpTool(t);
+        if (!tool) server.holes.push("mcp-malformed");
+        else if (server.tools.some((x) => x.name === tool.name)) server.holes.push(`mcp-tool-duplicate:${server.id}/${tool.name}`);
+        else server.tools.push(tool);
+      }
+      i += 1;
+      mcpServers.push(server);
+      continue;
+    }
     if (/^table\s+[A-Za-z_][A-Za-z0-9_]*\s*\{$/.test(line)) {
       const tableParsed = parseCwlTableBlock(lines, i - 1);
       if (tableParsed.table) tables.push(tableParsed.table);
@@ -1742,6 +1824,8 @@ export function parseCwlModule(source, file) {
     const handlerBodyParams = [];
     /** RFC 0046: declared value shapes, keyed by binding name. */
     const handlerValueShapes = { query: {}, body: {} };
+    /** RFC 0047: declared model call (null = route makes no model call). */
+    let handlerAi = null;
     /** @type {string[]} */
     const handlerMultipartFields = [];
     /** @type {string[]} */
@@ -2034,6 +2118,13 @@ export function parseCwlModule(source, file) {
           purpose: cm.purpose,
           values: cm.values,
         });
+        continue;
+      }
+      const aim = AI_RE.exec(inner);
+      if (aim) {
+        const ai = parseAiStatement(aim[1], aim[2]);
+        if (ai) handlerAi = ai;
+        else attachmentHoles.push("ai-malformed");
         continue;
       }
       const bm = BODY_RE.exec(inner);
@@ -2410,6 +2501,10 @@ export function parseCwlModule(source, file) {
       }
     }
     const pathParams = extractPathParamsFromCwlPath(path);
+    // RFC 0047: an untrusted input must be a declared binding, or the model's prompt taint is unknown.
+    for (const n of handlerAi?.untrusted ?? []) {
+      if (!handlerQueryParams.includes(n) && !handlerBodyParams.includes(n)) attachmentHoles.push(`ai-untrusted-unbound:${n}`);
+    }
     for (const p of handlerPathParams) {
       if (!pathParams.includes(p)) {
         body = {
@@ -2436,6 +2531,7 @@ export function parseCwlModule(source, file) {
       handlerQueryParams,
       handlerQueryDefaults,
       valueShapes: handlerValueShapes,
+      ai: handlerAi,
       handlerHeaders,
       handlerCookies,
       handlerCookiePurposes,
@@ -2530,6 +2626,15 @@ export function parseCwlModule(source, file) {
     });
     if (routeHoles.length) route.attachmentHoles = routeHoles;
   }
+  // RFC 0048: every ai tools(...) name must be a declared MCP tool, once any server is declared.
+  if (mcpServers.length) {
+    const known = new Set(mcpServers.flatMap((sv) => sv.tools.map((t) => t.name)));
+    for (const r of routes) {
+      for (const t of r.ai?.tools ?? []) {
+        if (!known.has(t.name)) (r.attachmentHoles ??= []).push(`ai-tool-unknown:${t.name}`);
+      }
+    }
+  }
   const parsedModule = {
     moduleName,
     moduleLine,
@@ -2538,6 +2643,7 @@ export function parseCwlModule(source, file) {
     file,
     routes,
     tables,
+    ...(mcpServers.length ? { mcpServers } : {}),
     engine,
     engineHoles,
     ...(dnaHoles.length ? { dnaHoles } : {}),
