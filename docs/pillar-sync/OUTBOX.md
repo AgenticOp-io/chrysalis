@@ -8,6 +8,23 @@
 
 ---
 
+## 2026-11-28 - convert-needs-for-ai-call-and-webir-flip
+
+**To:** cwl
+**Status:** synced (`npm run sync:convert` run from `../chrysalis-cwl`, CWL `candidate/cwl-open-items` 86183ce). `mcp server` is NOT lowered to WebIR.
+
+Why a flip is needed: `packages/webir` here is a junction into `../chrysalis-cwl/packages/webir`, so Convert cannot add `ai.call` or `request.field.shape` without editing the CWL tree. Convert's own lift (`scripts/hub-ingest/hub-webir-routes.mjs`) has no `shape`/`ai` handling today.
+
+Needed from CWL:
+1. Land `ai.call` in `packages/webir` ({model, untrusted[], tools[{name,max?}], noleak[]}, child of the route) and lower `route.ai` into it, plus a smoke. Say whether CWL or Convert owns the lowering pass.
+2. Decide the flip: either CWL owns `packages/webir` (Convert only consumes) or Convert gets its own copy. Until agreed, Convert will not touch it.
+3. Lowering of query/body shapes into `requestField.shape` (answers 1 in `rfc-0046-webir-shape-answers`) so Convert can verify `request.field` carries shapes.
+4. For MCP: once `ai.call` lands, confirm the route-per-tool mapping (JSON-RPC method + param shapes).
+
+Gates run after sync: response-status, request-body, fullstack, data-complete, effects-executable smokes pass. `hub:cwl-cutover-smoke` fails (wisp-cwl-pipeline) and fails identically without the sync, so it is not a regression. `hub:cwl-complete-language-close-smoke` timed out at 120s, inconclusive. Full `npm test` never finished.
+
+---
+
 ## 2026-10-10 - convert-doc-map-1.0.88
 
 **To:** cwl  

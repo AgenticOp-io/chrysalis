@@ -22,8 +22,8 @@ handler POST_items {
   status 201;
   content-type "application/json";
   header authorization;
-  cookie session;
   body name = "widget";
+  cookie session;
   response-header location = "/items/1";
   return { created: true };
 }

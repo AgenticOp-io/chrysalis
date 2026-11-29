@@ -537,6 +537,39 @@ export const CWL_FULLSTACK_HOLE_CATALOG = {
     summary:
       "Nuxt Nitro server/middleware defineEventHandler body not lowered. Empty/pass-through presets lower; nested dirs are discovered but do not imply path mounts (Nitro middleware is global unless origin encodes a mount).",
   },
+  "ai-malformed": {
+    rfc: "0047",
+    origin: "cwl",
+    surface: "api",
+    summary: "Malformed `ai` effect clause; route gets no ai lowering.",
+  },
+  "ai-untrusted-unbound": {
+    rfc: "0047",
+    origin: "cwl",
+    surface: "api",
+    summary: "`ai untrusted(...)` names an input the route does not bind.",
+    param: "input name",
+  },
+  "ai-tool-unknown": {
+    rfc: "0048",
+    origin: "cwl",
+    surface: "api",
+    summary: "`ai tools(...)` names a tool no declared mcp server provides.",
+    param: "tool name",
+  },
+  "mcp-malformed": {
+    rfc: "0048",
+    origin: "cwl",
+    surface: "api",
+    summary: "Malformed `mcp server` block or tool declaration; not lowered.",
+  },
+  "mcp-tool-duplicate": {
+    rfc: "0048",
+    origin: "cwl",
+    surface: "api",
+    summary: "Same tool name declared twice in one mcp server.",
+    param: "server/tool",
+  },
 };
 
 /**

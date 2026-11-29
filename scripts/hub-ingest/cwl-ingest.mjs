@@ -517,6 +517,20 @@ export function liftCwlFileToWebir(opts) {
         ],
       });
     }
+    // RFC 0047/0048: route.ai lowers to an ai.call node; server tool max fills tools the route leaves unbounded.
+    if (r.ai) {
+      const declared = new Map((parsed.mcpServers ?? []).flatMap((sv) => sv.tools.map((t) => [t.name, t.max])));
+      effect.aiCall({
+        model: r.ai.model,
+        untrusted: r.ai.untrusted,
+        tools: r.ai.tools.map((t) => {
+          const max = t.max ?? declared.get(t.name);
+          return max === undefined ? { name: t.name } : { name: t.name, max };
+        }),
+        noleak: r.ai.noleak,
+        origin: loc,
+      });
+    }
     emitHubRoute({
       webir,
       builder,
