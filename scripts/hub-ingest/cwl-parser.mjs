@@ -1727,10 +1727,12 @@ export function parseCwlModule(source, file) {
       engineHoles.push(moduleHole[1]);
       continue;
     }
-    const mcpM = /^mcp\s+server\s+("(?:[^"\\]|\\.)*")\s*\{$/.exec(line);
+    const mcpM = /^mcp\s+server\s+("(?:[^"\\]|\\.)*")(?:\s+at\s+("(?:[^"\\]|\\.)*"))?\s*\{$/.exec(line);
     if (mcpM) {
       const lit = parseCwlLiteral(mcpM[1]);
-      const server = { id: lit.ok ? lit.value : "", tools: [], holes: lit.ok && lit.value ? [] : ["mcp-malformed"] };
+      const at = mcpM[2] === undefined ? { ok: true, value: "/mcp" } : parseCwlLiteral(mcpM[2]);
+      const atOk = at.ok && typeof at.value === "string" && at.value.startsWith("/");
+      const server = { id: lit.ok ? lit.value : "", at: atOk ? at.value : "/mcp", tools: [], holes: lit.ok && lit.value && atOk ? [] : ["mcp-malformed"] };
       while (i < lines.length && lines[i].trim() !== "}") {
         const t = lines[i].trim();
         i += 1;

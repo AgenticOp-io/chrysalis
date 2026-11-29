@@ -446,7 +446,7 @@ export function printCwlModule(mod, opts = {}) {
 
   for (const sv of mod.mcpServers ?? []) {
     lines.push("");
-    lines.push(`mcp server ${printCwlLiteral(sv.id)} {`);
+    lines.push(`mcp server ${printCwlLiteral(sv.id)}${sv.at && sv.at !== "/mcp" ? ` at ${printCwlLiteral(sv.at)}` : ""} {`);
     for (const t of sv.tools) {
       lines.push(`  tool ${t.name}(${t.params.map((p) => `${p.name}: ${printValueShape(p.shape)}`).join(", ")}) -> ${t.result};`);
     }
