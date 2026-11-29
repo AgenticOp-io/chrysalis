@@ -170,6 +170,7 @@
     "hub:oracle-micro-fixture": "node scripts/hub-ingest/hub-php-oracle-micro-fixture.mjs",
     "hub:cwl-response-status-smoke": "node scripts/hub-ingest/hub-cwl-response-status-smoke.mjs",
     "hub:cwl-request-body-smoke": "node scripts/hub-ingest/hub-cwl-request-body-smoke.mjs",
+    "hub:cwl-ai-call-smoke": "node scripts/hub-ingest/hub-cwl-ai-call-smoke.mjs",
     "hub:cwl-fullstack-smoke": "node scripts/hub-ingest/hub-cwl-fullstack-smoke.mjs",
     "hub:cwl-phase15-entry-smoke": "node scripts/hub-ingest/hub-cwl-phase15-entry-smoke.mjs",
     "hub:cwl-ui-v0-smoke": "node scripts/hub-ingest/hub-cwl-ui-v0-smoke.mjs",
