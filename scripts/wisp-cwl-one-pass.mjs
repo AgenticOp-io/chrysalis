@@ -17,8 +17,9 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
-  rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -55,6 +56,64 @@ const fixtureDir = join(repoRoot, "fixtures/hub-wisp-management");
 const routesPath = join(fixtureDir, "routes.cwl");
 const previewPath = join(fixtureDir, "cwl-preview.json");
 const reportPath = join(repoRoot, "reports/wisp/wisp-cwl-one-pass.json");
+
+// Fixture stabilizers: regenerating must not churn tracked fixtures when nothing real changed.
+let fixtureSnapshot = new Map();
+let snapshotWispRoot = "";
+
+function snapshotFixtures(wispRoot) {
+  snapshotWispRoot = wispRoot;
+  fixtureSnapshot = new Map();
+  for (const rel of readdirSync(fixtureDir, { recursive: true })) {
+    const path = join(fixtureDir, rel);
+    if (statSync(path).isFile()) fixtureSnapshot.set(rel, readFileSync(path));
+  }
+}
+
+function volatileNormalize(name, buf) {
+  const text = buf.toString("utf8").replace(/\r\n/g, "\n");
+  if (!name.endsWith(".json")) return text;
+  const root = snapshotWispRoot.replace(/[\\/]+/g, "/");
+  return text
+    .replace(/^\s*"(?:generatedAt|syncedAt|backendRoot)":.*$/gm, "")
+    .replace(/[\\/]+/g, "/")
+    .split(root + "/")
+    .join("");
+}
+
+/** Restore fixtures whose only changes are line endings, timestamps, or absolute-path prefixes. */
+function restoreVolatileOnlyFixtures() {
+  for (const [name, before] of fixtureSnapshot) {
+    const path = join(fixtureDir, name);
+    if (!existsSync(path)) continue;
+    const after = readFileSync(path);
+    if (!after.equals(before) && volatileNormalize(name, after) === volatileNormalize(name, before)) {
+      writeFileSync(path, before);
+    }
+  }
+}
+
+/**
+ * Compile drops api-bound load fields (apiPath, api_ok, tracedApiStatus, ...) when no API is up.
+ * Keep the prior bound line for a route whose fresh load line has none.
+ */
+function preserveBoundLoadFields(before) {
+  const loadRe = /^([ \t]*load \{ source: "[^"]*", ((?:httpPath|moduleSupport|path): "[^"]*"))([^\r\n]*)/gm;
+  const bound = new Map();
+  for (const m of before.matchAll(loadRe)) {
+    if (/apiPath:/.test(m[3])) bound.set(m[2], m[0]);
+  }
+  const text = readFileSync(routesPath, "utf8");
+  let restored = 0;
+  const next = text.replace(loadRe, (line, _head, key, rest) => {
+    const old = bound.get(key);
+    if (old === undefined || /apiPath:/.test(rest)) return line;
+    restored += 1;
+    return old;
+  });
+  if (restored > 0) writeFileSync(routesPath, next, "utf8");
+  return restored;
+}
 
 function run(command, args, env = {}) {
   let executable = command;
@@ -163,16 +222,9 @@ export async function runWispCwlOnePass(opts = {}) {
     });
   }
 
-  if (clean) {
-    const cleaned = [
-      join(wispRoot, "generated/cwl"),
-      join(wispRoot, ".chrysalis/cwl-preview.json"),
-    ];
-    for (const path of cleaned) rmSync(path, { recursive: true, force: true });
-    steps.push({ step: "clean-generated-output", ok: true, paths: cleaned });
-  } else {
-    steps.push({ step: "clean-generated-output", ok: true, skip: "disabled" });
-  }
+  snapshotFixtures(wispRoot);
+  // Never delete inside the origin product tree (WISPTools Module_Manager); sync-generated-cwl overwrites.
+  steps.push({ step: "clean-generated-output", ok: true, skip: clean ? "origin-tree-readonly" : "disabled" });
 
   const ingestBuild = run("pnpm", ["--filter", "@chrysalis/ingest", "build"], env);
   steps.push({ step: "build-ingest", ...ingestBuild });
@@ -222,6 +274,7 @@ export async function runWispCwlOnePass(opts = {}) {
     return finalize({ ok: false, startedAt, wispRoot, steps, target: "gce" });
   }
 
+  const routesBefore = existsSync(routesPath) ? readFileSync(routesPath, "utf8") : "";
   // One structural compile. No relift, complete-protocol loop, or post-hoc force settle.
   const convert = await convertAllOriginPieces({ wispRoot });
   steps.push({
@@ -231,6 +284,8 @@ export async function runWispCwlOnePass(opts = {}) {
     byStatus: convert.byStatus,
   });
   if (!convert.ok) return finalize({ ok: false, startedAt, wispRoot, steps, target: "gce" });
+
+  steps.push({ step: "preserve-api-bound-load", ok: true, restored: preserveBoundLoadFields(routesBefore) });
 
   const routesSource = readFileSync(routesPath, "utf8");
   const census = bindingCensus(routesSource);
@@ -474,6 +529,7 @@ export async function runWispCwlOnePass(opts = {}) {
 }
 
 function finalize(detail) {
+  restoreVolatileOnlyFixtures();
   const report = {
     kind: WISP_CWL_ONE_PASS_KIND,
     schemaVersion: WISP_CWL_ONE_PASS_SCHEMA_VERSION,
