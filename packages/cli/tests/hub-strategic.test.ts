@@ -397,6 +397,22 @@ describe("strategic plan deliverables", () => {
     expect(openApiSchemaToValueShape({ $ref: "#/x" }, false)).toEqual({ shape: null, losses: ["shape-ref"] });
   });
 
+  test("MCP SDK (zod) server -> CWL mcp server with value shapes, parses back, losses are holes", async () => {
+    const { mcpSdkToCwl } = await import(resolve(ROOT, "scripts/hub-ingest/mcp-sdk-peel.mjs"));
+    const { parseCwlModule } = await import(resolve(ROOT, "scripts/hub-ingest/cwl-parser.mjs"));
+    const { text, holes } = mcpSdkToCwl(readFileSync(resolve(ROOT, "fixtures/hub-mcp-sdk-server/server.ts"), "utf8"));
+    expect(text).toContain('tool search_orders(query: string(min=1, max=80) required, status: enum("open", "shipped", "cancelled"), limit: int(min=1, max=100)) -> json;');
+    expect(text).toContain('tool get_order(orderId: string(pattern="ord_[0-9]+") required) -> json;');
+    expect(holes).toEqual(expect.arrayContaining(["shape-email:cancel_order.reason", "mcp-param-dropped:update_address.address", "mcp-param-dropped:update_address.priority", "mcp-resource-unsupported:config"]));
+    const mod: any = parseCwlModule(text);
+    const sv = mod.mcpServers[0];
+    expect(sv.id).toBe("orders");
+    expect(sv.holes).toEqual([]);
+    expect(sv.tools.map((t: any) => t.name)).toEqual(["search_orders", "get_order", "cancel_order", "update_address"]);
+    expect(sv.tools[0].params[2].shape).toEqual({ kind: "int", min: 1, max: 100 });
+    expect(sv.tools[1].params[0].shape).toEqual({ kind: "string", pattern: "ord_[0-9]+", required: true });
+  });
+
   test("OpenAPI/HAR cookie request-surface deepen (G10031)", async () => {
     const { openApiDocToCwlRoutes } = await import(resolve(ROOT, "scripts/hub-ingest/hub-openapi-to-cwl.mjs"));
     const { harDocToCwlRoutes, parseHarRequestCookies } = await import(
