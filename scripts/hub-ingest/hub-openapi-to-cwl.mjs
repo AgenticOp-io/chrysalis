@@ -144,6 +144,60 @@ export function parseOpenApiResponseHeaders(response) {
   return out;
 }
 
+const SHAPE_HANDLED = new Set(["type", "enum", "minLength", "maxLength", "pattern", "minimum", "maximum", "default", "example", "description", "title"]);
+const isScalar = (v) => ["string", "number", "boolean"].includes(typeof v) && (typeof v !== "number" || Number.isFinite(v));
+
+/**
+ * RFC-0046 value shape from an OpenAPI Schema Object. Maps only what the schema
+ * says; every constraint that cannot be expressed is returned as a loss
+ * (`shape-<feature>`), never approximated.
+ * @param {object | undefined} schema @param {boolean} required
+ * @returns {{ shape: object | null, losses: string[] }}
+ */
+export function openApiSchemaToValueShape(schema, required) {
+  const losses = [];
+  if (!schema || typeof schema !== "object") return { shape: null, losses };
+  if (schema.$ref) return { shape: null, losses: ["shape-ref"] };
+  const isInt = schema.type === "integer";
+  let shape = null;
+  if (Array.isArray(schema.enum)) {
+    // enum(...) takes scalar literals only; a mixed/null/object enum is not expressible.
+    if (schema.enum.length > 0 && schema.enum.every(isScalar)) shape = { kind: "enum", enum: schema.enum };
+    else losses.push("shape-enum");
+  } else if (schema.type === "string") shape = { kind: "string" };
+  else if (isInt) shape = { kind: "int" };
+  else if (schema.type === "boolean") shape = { kind: "bool" };
+  else if (schema.type !== undefined) losses.push(`shape-type-${Array.isArray(schema.type) ? "union" : schema.type}`);
+  for (const k of Object.keys(schema)) {
+    if (!SHAPE_HANDLED.has(k) && !["required", "properties", "items"].includes(k)) losses.push(`shape-${k}`);
+  }
+  if (shape && shape.kind !== "enum") {
+    const bounds = shape.kind === "string" ? ["minLength", "maxLength"] : shape.kind === "int" ? ["minimum", "maximum"] : [];
+    for (const [i, key] of bounds.entries()) {
+      if (schema[key] === undefined) continue;
+      if (Number.isInteger(schema[key])) shape[i === 0 ? "min" : "max"] = schema[key];
+      else losses.push(`shape-${key}`);
+    }
+    if (schema.pattern !== undefined) {
+      // OpenAPI pattern is an unanchored search; CWL pattern is anchored. Only an
+      // already-anchored, quote/newline-free pattern means the same thing.
+      const p = schema.pattern;
+      if (shape.kind === "string" && typeof p === "string" && /^\^.*\$$/.test(p) && !/["\n\r|]/.test(p)) {
+        shape.pattern = p.slice(1, -1);
+      } else losses.push("shape-pattern");
+    }
+    for (const key of ["minLength", "maxLength", "minimum", "maximum"]) {
+      if (schema[key] !== undefined && !bounds.includes(key)) losses.push(`shape-${key}`);
+    }
+  } else if (shape) {
+    for (const key of ["minLength", "maxLength", "minimum", "maximum", "pattern"]) {
+      if (schema[key] !== undefined) losses.push(`shape-${key}`);
+    }
+  }
+  if (shape && required) shape.required = true;
+  return { shape, losses };
+}
+
 /**
  * Convert one OpenAPI operation into a `renderCwlRoutes` route object.
  * @param {string} method @param {string} openapiPath @param {object} op
@@ -153,7 +207,16 @@ export function operationToCwlRoute(method, openapiPath, op, sharedParams = []) 
   const cwlPath = openApiPathToCwl(openapiPath);
   const handlerName = sanitizeHandlerName(op?.operationId, method, cwlPath);
   const params = [];
+  const shapeLosses = [];
   const seen = new Set();
+  /** Shape for a binding; shapeless sources (path/header/cookie) only record lost constraints. */
+  const shapeFor = (source, name, schema, required) => {
+    const { shape, losses } = openApiSchemaToValueShape(schema, required);
+    shapeLosses.push(...losses.map((l) => `${l}:${name}`));
+    if (source === "query" || source === "body") return shape ?? undefined;
+    if (shape && Object.keys(shape).some((k) => k !== "kind")) shapeLosses.push(`shape-${source}:${name}`);
+    return undefined;
+  };
   const allParams = [
     ...(Array.isArray(sharedParams) ? sharedParams : []),
     ...(Array.isArray(op?.parameters) ? op.parameters : []),
@@ -166,12 +229,15 @@ export function operationToCwlRoute(method, openapiPath, op, sharedParams = []) 
     if (seen.has(key)) continue;
     seen.add(key);
     if (prm.in === "path" && cwlPath.includes(`:${name}`)) {
+      shapeFor("path", name, prm.schema, true);
       params.push({ name, source: "path" });
     } else if (prm.in === "query" || prm.in === "header" || prm.in === "cookie") {
       const entry = {
         name,
         source: prm.in === "header" ? "header" : prm.in === "cookie" ? "cookie" : "query",
       };
+      const shape = shapeFor(entry.source, name, prm.schema, prm.required === true);
+      if (shape) entry.shape = shape;
       // Query: schema.default, else example (G10074). Header/cookie: schema.default only
       // (G10002 / G10031) — do not invent when absent.
       const def =
@@ -192,6 +258,25 @@ export function operationToCwlRoute(method, openapiPath, op, sharedParams = []) 
   if (rbContent && typeof rbContent === "object") {
     const rbType = Object.keys(rbContent)[0];
     const rbExample = exampleFromMedia(rbContent[rbType]);
+    // Inline object schema: each IDENT property is a body binding carrying its declared shape.
+    const rbSchema = rbContent[rbType]?.schema;
+    if (rbSchema?.$ref) shapeLosses.push("shape-ref:body");
+    else if (rbSchema?.properties && typeof rbSchema.properties === "object") {
+      const requiredNames = Array.isArray(rbSchema.required) ? rbSchema.required : [];
+      for (const [k, propSchema] of Object.entries(rbSchema.properties)) {
+        if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(k)) {
+          shapeLosses.push(`shape-name:${k}`);
+          continue;
+        }
+        const key = `body:${k}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const entry = { name: k, source: "body" };
+        const shape = shapeFor("body", k, propSchema, requiredNames.includes(k));
+        if (shape) entry.shape = shape;
+        params.push(entry);
+      }
+    }
     if (rbExample && typeof rbExample === "object" && !Array.isArray(rbExample) && isFlatRenderable(rbExample)) {
       for (const [k, v] of Object.entries(rbExample)) {
         if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(k)) continue;
@@ -212,6 +297,10 @@ export function operationToCwlRoute(method, openapiPath, op, sharedParams = []) 
   /** @type {{ method: string, path: string, handlerName: string, status: number, params: object[], responseHeaders?: object[], contentType?: string, value?: object, holeReason?: string }} */
   const route = { method: method.toUpperCase(), path: cwlPath, handlerName, status, params };
   if (responseHeaders.length > 0) route.responseHeaders = responseHeaders;
+  if (shapeLosses.length > 0) {
+    route.shapeLosses = shapeLosses;
+    route.attachmentHoles = shapeLosses;
+  }
 
   const content = response && typeof response === "object" ? response.content : null;
   if (content && typeof content === "object" && Object.keys(content).length > 0) {
