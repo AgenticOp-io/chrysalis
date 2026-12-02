@@ -1,0 +1,42 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "value-shapes", "version": "1.0.0" },
+  "paths": {
+    "/search": {
+      "get": {
+        "operationId": "search",
+        "parameters": [
+          { "name": "q", "in": "query", "required": true, "schema": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-z ]+$" } },
+          { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 500, "default": 1 } },
+          { "name": "sort", "in": "query", "schema": { "type": "string", "enum": ["asc", "desc"] } },
+          { "name": "verbose", "in": "query", "schema": { "type": "boolean" } },
+          { "name": "price", "in": "query", "schema": { "type": "number", "minimum": 0 } },
+          { "name": "slug", "in": "query", "schema": { "type": "string", "pattern": "[a-z]+" } }
+        ],
+        "responses": { "200": { "description": "ok", "content": { "application/json": { "example": { "ok": true } } } } }
+      }
+    },
+    "/users": {
+      "post": {
+        "operationId": "createUser",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["email"],
+                "properties": {
+                  "email": { "type": "string", "maxLength": 254 },
+                  "age": { "type": "integer", "minimum": 0, "maximum": 150 },
+                  "role": { "type": "string", "enum": ["admin", "user"] },
+                  "tags": { "type": "array", "items": { "type": "string" } }
+                }
+              }
+            }
+          }
+        },
+        "responses": { "201": { "description": "created", "content": { "application/json": { "example": { "ok": true } } } } }
+      }
+    }
+  }
+}

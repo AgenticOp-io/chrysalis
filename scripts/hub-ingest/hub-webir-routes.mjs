@@ -552,6 +552,7 @@ import { cwlHtmlTemplateToLit } from "./cwl-html-template.mjs";
 import { printEmitStandaloneIsland, projectUiTreeValue } from "./cwl-emit-ui.mjs";
 import { isLowerableStructuredValue } from "./hub-native-body-emit.mjs";
 import { formatCookieDecl, formatRedirectStatement } from "./hub-cwl-effects.mjs";
+import { printValueShape } from "./cwl-print.mjs";
 function stripBom(s) {
   return typeof s === "string" ? s.replace(/^\uFEFF/, "") : s;
 }
@@ -1418,7 +1419,9 @@ export function renderCwlRoutes(routes, opts = {}) {
                 ? "header"
                 : "param";
         const hasDefault = Object.prototype.hasOwnProperty.call(p, "default");
-        lines.push(hasDefault ? `  ${kw} ${p.name} = ${cwlRenderLiteral(p.default)};` : `  ${kw} ${p.name};`);
+        // RFC 0046 shape (query/body only). The body grammar has no `= default`, so a shaped body drops it.
+        const decl = p.shape && (kw === "query" || kw === "body") ? `${kw} ${p.name}: ${printValueShape(p.shape)}` : `${kw} ${p.name}`;
+        lines.push(hasDefault && !(p.shape && kw === "body") ? `  ${decl} = ${cwlRenderLiteral(p.default)};` : `  ${decl};`);
       }
       const purposeByName = new Map((r.cookiePurposes ?? []).map((p) => [p.name, p]));
       const printedCookies = new Set();
@@ -1447,8 +1450,11 @@ export function renderCwlRoutes(routes, opts = {}) {
       // Importers (OpenAPI -> CWL) keep the known route surface alongside an
       // honest body hole; the default (round-trip emit) keeps the legacy
       // hole-only shape so existing golden snapshots are byte-identical.
-      if (opts.surfaceOnHole) renderSurface();
-      else if (r.contentType) {
+      if (opts.surfaceOnHole) {
+        renderSurface();
+        // RFC 0046: unexpressible shapes stay declared beside the body hole (not counted twice).
+        for (const reason of r.attachmentHoles ?? []) lines.push(`  hole ${reason};`);
+      } else if (r.contentType) {
         // Host-byte residuals (QR / config blob / keypair) still declare their
         // media type: the bytes are host-owned, the content type is genome data.
         lines.push(`  content-type ${JSON.stringify(r.contentType)};`);

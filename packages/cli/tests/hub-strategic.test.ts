@@ -367,6 +367,36 @@ describe("strategic plan deliverables", () => {
     expect(proj.objectBodies).toBe(5);
   });
 
+  test("OpenAPI schemas -> CWL value shapes (RFC-0046), parse back, losses are holes", async () => {
+    const { renderOpenApiCwl, openApiSchemaToValueShape } = await import(
+      resolve(ROOT, "scripts/hub-ingest/hub-openapi-to-cwl.mjs")
+    );
+    const { parseCwlModule } = await import(resolve(ROOT, "scripts/hub-ingest/cwl-parser.mjs"));
+    const doc = JSON.parse(readFileSync(resolve(ROOT, "fixtures/hub-openapi-value-shapes/openapi.json"), "utf8"));
+    const { text } = renderOpenApiCwl(doc);
+    expect(text).toContain('query q: string(min=1, max=80, pattern="[a-z ]+") required;');
+    expect(text).toContain("query page: int(min=1, max=500) = 1;");
+    expect(text).toContain('query sort: enum("asc", "desc");');
+    expect(text).toContain("body email: string(max=254) required;");
+    expect(text).toContain("body age: int(min=0, max=150);");
+    expect(text).toContain("hole shape-type-number:price;");
+    expect(text).toContain("hole shape-pattern:slug;"); // unanchored pattern != anchored CWL pattern
+    expect(text).toContain("hole shape-type-array:tags;");
+
+    const mod: any = parseCwlModule(text);
+    const routes: any[] = mod.routes ?? mod.module?.routes ?? [];
+    const search = routes.find((r) => r.path === "/search");
+    expect(search.valueShapes.query.q).toEqual({ kind: "string", min: 1, max: 80, pattern: "[a-z ]+", required: true });
+    expect(search.valueShapes.query.page).toEqual({ kind: "int", min: 1, max: 500 });
+    expect(search.valueShapes.query.sort).toEqual({ kind: "enum", enum: ["asc", "desc"] });
+    const users = routes.find((r) => r.path === "/users");
+    expect(users.valueShapes.body.role).toEqual({ kind: "enum", enum: ["admin", "user"] });
+
+    expect(openApiSchemaToValueShape({ type: "integer", minimum: 0.5 }, false).losses).toEqual(["shape-minimum"]);
+    expect(openApiSchemaToValueShape({ type: "string", format: "email" }, false).losses).toEqual(["shape-format"]);
+    expect(openApiSchemaToValueShape({ $ref: "#/x" }, false)).toEqual({ shape: null, losses: ["shape-ref"] });
+  });
+
   test("OpenAPI/HAR cookie request-surface deepen (G10031)", async () => {
     const { openApiDocToCwlRoutes } = await import(resolve(ROOT, "scripts/hub-ingest/hub-openapi-to-cwl.mjs"));
     const { harDocToCwlRoutes, parseHarRequestCookies } = await import(
