@@ -96,7 +96,7 @@ Those are **positioning**. Defend them with **execution quality** and **AgenticO
 
 ```text
 AgenticOps/
-  engines/PHP_converter/          # → Apache-2.0 public Chrysalis
+  engines/chrysalis-convert/      # → Apache-2.0 public Chrysalis
   commercial/chrysalis-private-pack/   # NEVER public; templates + filled engagement packs
   brand/agenticops-web/           # marketing; separate ownership
 ```
