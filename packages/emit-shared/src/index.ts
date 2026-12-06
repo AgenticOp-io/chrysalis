@@ -127,3 +127,12 @@ export {
   loadUiAssetLiftArtifacts,
   type LoadedUiAssetArtifacts,
 } from "./load-ui-asset-artifacts.js";
+
+export {
+  buildShapesModuleSource,
+  collectShapeTable,
+  routeValueShapes,
+  HONO_SHAPE_GUARD_SOURCE,
+  FASTIFY_SHAPE_GUARD_SOURCE,
+  type RouteValueShapes,
+} from "./shape-enforce.js";

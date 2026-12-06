@@ -55,9 +55,9 @@ handler raw_unspecified {
 handler search {
   effects: none;
   content-type "application/json";
-  query q = "";
-  query limit = 10;
-  query bare;
+  query q: string = "";
+  query limit: int = 10;
+  query bare: string;
   return { q: "widget" };
 }
 

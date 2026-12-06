@@ -262,9 +262,9 @@ describe("strategic plan deliverables", () => {
     expect(del?.params).toEqual([{ name: "id", source: "path" }]);
     const search = converted.find((r: any) => r.method === "GET" && r.path === "/search");
     expect(search?.params).toEqual([
-      { name: "q", source: "query", default: "" },
-      { name: "limit", source: "query", default: 10 },
-      { name: "bare", source: "query" },
+      { name: "q", source: "query", default: "", shape: { kind: "string" } },
+      { name: "limit", source: "query", default: 10, shape: { kind: "int" } },
+      { name: "bare", source: "query", shape: { kind: "string" } },
     ]);
     // Hyphenated OpenAPI query names skipped (IDENT-safe only).
     expect(search?.params?.some((p: any) => p.name === "x-sort")).toBe(false);
@@ -284,9 +284,9 @@ describe("strategic plan deliverables", () => {
     const cwlText = readFileSync(report.cwlPath, "utf8");
     expect(cwlText).toMatch(/@route DELETE "\/items\/:id"/);
     expect(cwlText).toMatch(/status 201;/);
-    expect(cwlText).toMatch(/query q = "";/);
-    expect(cwlText).toMatch(/query limit = 10;/);
-    expect(cwlText).toMatch(/query bare;/);
+    expect(cwlText).toMatch(/query q: string = "";/);
+    expect(cwlText).toMatch(/query limit: int = 10;/);
+    expect(cwlText).toMatch(/query bare: string;/);
     expect(cwlText).not.toMatch(/query x-sort/);
     expect(cwlText).toMatch(/header authorization;/);
     expect(cwlText).toMatch(/cookie session;/);
@@ -517,9 +517,9 @@ describe("strategic plan deliverables", () => {
     const openapiRoutes = openApiDocToCwlRoutes(openapiDoc);
     const search = openapiRoutes.find((r: any) => r.method === "GET" && r.path === "/search");
     expect(search?.params?.filter((p: any) => p.source === "query")).toEqual([
-      { name: "q", source: "query", default: "" },
-      { name: "limit", source: "query", default: 10 },
-      { name: "bare", source: "query" },
+      { name: "q", source: "query", default: "", shape: { kind: "string" } },
+      { name: "limit", source: "query", default: 10, shape: { kind: "int" } },
+      { name: "bare", source: "query", shape: { kind: "string" } },
     ]);
     // Hyphenated query names skipped; schema-only stays name-only (no invent default).
     expect(search?.params?.some((p: any) => p.name === "x-sort")).toBe(false);
@@ -554,9 +554,9 @@ describe("strategic plan deliverables", () => {
     expect(parseHarQueryParams(qsOnly.query)).toEqual([{ name: "q", source: "query", default: "from-qs" }]);
 
     const openapiCwl = readFileSync(resolve(ROOT, "fixtures/hub-gold-openapi-cwl/routes.cwl"), "utf8");
-    expect(openapiCwl).toMatch(/query q = "";/);
-    expect(openapiCwl).toMatch(/query limit = 10;/);
-    expect(openapiCwl).toMatch(/query bare;/);
+    expect(openapiCwl).toMatch(/query q: string = "";/);
+    expect(openapiCwl).toMatch(/query limit: int = 10;/);
+    expect(openapiCwl).toMatch(/query bare: string;/);
     expect(openapiCwl).not.toMatch(/query x-sort/);
     const harCwl = readFileSync(resolve(ROOT, "fixtures/hub-gold-har-cwl/routes.cwl"), "utf8");
     expect(harCwl).toMatch(/query q = "widget";/);

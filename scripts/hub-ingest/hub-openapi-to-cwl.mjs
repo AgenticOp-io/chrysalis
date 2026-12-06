@@ -214,7 +214,8 @@ export function operationToCwlRoute(method, openapiPath, op, sharedParams = []) 
     const { shape, losses } = openApiSchemaToValueShape(schema, required);
     shapeLosses.push(...losses.map((l) => `${l}:${name}`));
     if (source === "query" || source === "body") return shape ?? undefined;
-    if (shape && Object.keys(shape).some((k) => k !== "kind")) shapeLosses.push(`shape-${source}:${name}`);
+    // A path segment is always present, so `required` is implicit there, not a loss.
+    if (shape && Object.keys(shape).some((k) => k !== "kind" && !(source === "path" && k === "required"))) shapeLosses.push(`shape-${source}:${name}`);
     return undefined;
   };
   const allParams = [

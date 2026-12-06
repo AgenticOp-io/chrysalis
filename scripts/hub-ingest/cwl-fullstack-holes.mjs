@@ -557,6 +557,37 @@ export const CWL_FULLSTACK_HOLE_CATALOG = {
     summary: "`ai tools(...)` names a tool no declared mcp server provides.",
     param: "tool name",
   },
+  "shape-malformed": {
+    rfc: "0046",
+    origin: "cwl",
+    surface: "api",
+    summary: "Malformed value shape on a query/body binding; the binding keeps no shape.",
+    param: "binding name",
+  },
+  "auth-cookie-unnamed": {
+    rfc: "0049",
+    origin: "cwl",
+    surface: "api",
+    summary: "`auth.require` names no cookie; a firewall cannot know which cookie is the session.",
+  },
+  "csrf-cookie-unnamed": {
+    rfc: "0049",
+    origin: "cwl",
+    surface: "api",
+    summary: "`csrf.verify` names no cookie; a firewall cannot know which cookie holds the token.",
+  },
+  "csrf-safe-method": {
+    rfc: "0049",
+    origin: "cwl",
+    surface: "api",
+    summary: "`csrf.verify` on GET/HEAD/OPTIONS is never enforced.",
+  },
+  "rate-budget-unnamed": {
+    rfc: "0050",
+    origin: "cwl",
+    surface: "api",
+    summary: "`rate.limit` has no `rpm N`; nothing is enforced.",
+  },
   "mcp-malformed": {
     rfc: "0048",
     origin: "cwl",

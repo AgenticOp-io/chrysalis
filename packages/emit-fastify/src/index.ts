@@ -10,6 +10,9 @@ import { emitDrizzleSchema, type SchemaReport } from "@chrysalis/archaeology";
 import {
   aggregateEmittedHandlerImports,
   buildChrysalisRoutePathsModuleSource,
+  buildShapesModuleSource,
+  collectShapeTable,
+  FASTIFY_SHAPE_GUARD_SOURCE,
   buildChrysalisRuntimeFacadeModuleSource,
   buildChrysalisRuntimeSharedImportsModuleSource,
   buildEmitHandlerFingerprintsJson,
@@ -79,6 +82,8 @@ interface RouteBinding {
   readonly path: string;
   readonly handlerName: string;
   readonly file: string;
+  /** Declares RFC 0046 value shapes: registered behind `shapeGuard`. */
+  readonly guarded: boolean;
 }
 
 function nodesByDialect(m: Module, dialect: string, op: string): NodeBase[] {
@@ -148,6 +153,7 @@ export async function emit(input: EmitInput): Promise<EmitResult> {
     );
   }
   const routeJobs: Array<{
+    routeNode: NodeBase;
     attrs: { method: string; path: string; pathParams: ReadonlyArray<{ name: string }> };
     baseName: string;
     emitted: EmittedHandler;
@@ -183,7 +189,7 @@ export async function emit(input: EmitInput): Promise<EmitResult> {
 
     const handlerFile = `src/handlers/${baseName}.ts`;
     const handlerRel = handlerFile.replace(/\\/g, "/");
-    routeJobs.push({ attrs, baseName, emitted, effectTags, phpFile, handlerFile, handlerRel });
+    routeJobs.push({ routeNode, attrs, baseName, emitted, effectTags, phpFile, handlerFile, handlerRel });
   }
 
   if (handlerImportBarrel && routeJobs.length > 0) {
@@ -240,6 +246,12 @@ export async function emit(input: EmitInput): Promise<EmitResult> {
     }
   }
 
+  const shapeTable = collectShapeTable(routeJobs);
+  if (Object.keys(shapeTable).length > 0) {
+    await writeOne("src/shapes.ts", buildShapesModuleSource(shapeTable));
+    await writeOne("src/shape-guard.ts", FASTIFY_SHAPE_GUARD_SOURCE);
+  }
+
   const handlerFingerprintRows: Array<{ name: string; sourceSha256: string }> = [];
 
   const allLibHelperCalls = new Set<string>();
@@ -284,6 +296,7 @@ export async function emit(input: EmitInput): Promise<EmitResult> {
       path: job.attrs.path,
       handlerName: job.baseName,
       file: job.handlerFile,
+      guarded: job.baseName in shapeTable,
     });
   }
 
@@ -419,6 +432,15 @@ ${indent(fnBody, 2)}
 `;
 }
 
+function guardArg(b: RouteBinding): string {
+  return b.guarded ? `{ preHandler: shapeGuard(${JSON.stringify(b.handlerName)}) }, ` : "";
+}
+
+function guardImport(bindings: RouteBinding[]): string {
+  return bindings.some((b) => b.guarded) ? `import { shapeGuard } from "./shape-guard.js";
+` : "";
+}
+
 function fastifyPathOfBinding(b: RouteBinding): string {
   return b.path.replace(/:([a-zA-Z_][a-zA-Z0-9_]*)/g, ":$1");
 }
@@ -470,14 +492,14 @@ function mountBlockFor(
         const pathArg = useRoutePaths
           ? `ChrysalisRoutePaths[${JSON.stringify(b.handlerName)}]`
           : JSON.stringify(path);
-        return `  {\n    const m = await import(${JSON.stringify(rel)});\n    app.${method}(${pathArg}, m.${b.handlerName});\n  }`;
+        return `  {\n    const m = await import(${JSON.stringify(rel)});\n    app.${method}(${pathArg}, ${guardArg(b)}m.${b.handlerName});\n  }`;
       })
       .join("\n");
     const lazyImports = useRoutePaths
       ? `import { ChrysalisRoutePaths } from "./chrysalis-route-paths.js";\n`
       : "";
     const withStubs = stubs ? `${registrations}\n${stubs}` : registrations;
-    return { imports: lazyImports, registrations: withStubs };
+    return { imports: lazyImports + guardImport(bindings), registrations: withStubs };
   }
   let imports = bindings
     .map((b) => `import { ${b.handlerName} } from "./handlers/${b.handlerName}.js";`)
@@ -492,11 +514,11 @@ function mountBlockFor(
       const pathArg = useRoutePaths
         ? `ChrysalisRoutePaths[${JSON.stringify(b.handlerName)}]`
         : JSON.stringify(path);
-      return `  app.${method}(${pathArg}, ${b.handlerName});`;
+      return `  app.${method}(${pathArg}, ${guardArg(b)}${b.handlerName});`;
     })
     .join("\n");
   const withStubs = stubs ? `${registrations}\n${stubs}` : registrations;
-  return { imports, registrations: withStubs };
+  return { imports: guardImport(bindings) + imports, registrations: withStubs };
 }
 
 function indent(s: string, spaces: number): string {

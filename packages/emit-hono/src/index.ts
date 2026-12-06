@@ -16,6 +16,9 @@ import type { Module, NodeBase, NodeId } from "@chrysalis/webir";
 import {
   aggregateEmittedHandlerImports,
   buildChrysalisRoutePathsModuleSource,
+  buildShapesModuleSource,
+  collectShapeTable,
+  HONO_SHAPE_GUARD_SOURCE,
   buildChrysalisRuntimeFacadeModuleSource,
   buildChrysalisRuntimeSharedImportsModuleSource,
   buildEmitHandlerFingerprintsJson,
@@ -100,6 +103,8 @@ interface RouteBinding {
   readonly path: string;
   readonly handlerName: string;
   readonly file: string;
+  /** Declares RFC 0046 value shapes: registered behind `shapeGuard`. */
+  readonly guarded: boolean;
 }
 
 function nodesByDialect(m: Module, dialect: string, op: string): NodeBase[] {
@@ -178,6 +183,7 @@ export async function emit(input: EmitInput): Promise<EmitResult> {
     );
   }
   const routeJobs: Array<{
+    routeNode: NodeBase;
     attrs: { method: string; path: string; pathParams: ReadonlyArray<{ name: string }> };
     baseName: string;
     emitted: EmittedHandler;
@@ -213,7 +219,7 @@ export async function emit(input: EmitInput): Promise<EmitResult> {
 
     const handlerFile = `src/handlers/${baseName}.ts`;
     const handlerRel = handlerFile.replace(/\\/g, "/");
-    routeJobs.push({ attrs, baseName, emitted, effectTags, phpFile, handlerFile, handlerRel });
+    routeJobs.push({ routeNode, attrs, baseName, emitted, effectTags, phpFile, handlerFile, handlerRel });
   }
 
   if (handlerImportBarrel && routeJobs.length > 0) {
@@ -270,6 +276,12 @@ export async function emit(input: EmitInput): Promise<EmitResult> {
     }
   }
 
+  const shapeTable = collectShapeTable(routeJobs);
+  if (Object.keys(shapeTable).length > 0) {
+    await writeOne("src/shapes.ts", buildShapesModuleSource(shapeTable));
+    await writeOne("src/shape-guard.ts", HONO_SHAPE_GUARD_SOURCE);
+  }
+
   const handlerFingerprintRows: Array<{ name: string; sourceSha256: string }> = [];
 
   const allLibHelperCalls = new Set<string>();
@@ -314,6 +326,7 @@ export async function emit(input: EmitInput): Promise<EmitResult> {
       path: job.attrs.path,
       handlerName: job.baseName,
       file: job.handlerFile,
+      guarded: job.baseName in shapeTable,
     });
   }
 
@@ -453,6 +466,15 @@ ${indent(fnBody, 2)}
 `;
 }
 
+function guardArg(b: RouteBinding): string {
+  return b.guarded ? `shapeGuard(${JSON.stringify(b.handlerName)}), ` : "";
+}
+
+function guardImport(bindings: RouteBinding[]): string {
+  return bindings.some((b) => b.guarded) ? `import { shapeGuard } from "./shape-guard.js";
+` : "";
+}
+
 function honoPathOfBinding(b: RouteBinding): string {
   return b.path.replace(/:([a-zA-Z_][a-zA-Z0-9_]*)/g, ":$1");
 }
@@ -503,13 +525,13 @@ function mountBlockFor(
         const pathArg = useRoutePaths
           ? `ChrysalisRoutePaths[${JSON.stringify(b.handlerName)}]`
           : JSON.stringify(honoPath);
-        return `  {\n    const m = await import(${JSON.stringify(rel)});\n    app.${method}(${pathArg}, m.${b.handlerName});\n  }`;
+        return `  {\n    const m = await import(${JSON.stringify(rel)});\n    app.${method}(${pathArg}, ${guardArg(b)}m.${b.handlerName});\n  }`;
       })
       .join("\n");
     const head = useRoutePaths
       ? `import { ChrysalisRoutePaths } from "./chrysalis-route-paths.js";\n\n`
       : "";
-    return `${head}async function registerRoutes(app: import("hono").Hono): Promise<void> {
+    return `${head}${guardImport(bindings)}async function registerRoutes(app: import("hono").Hono): Promise<void> {
 ${blocks}
 ${stubs}
 }`;
@@ -528,11 +550,11 @@ ${stubs}
       const pathArg = useRoutePaths
         ? `ChrysalisRoutePaths[${JSON.stringify(b.handlerName)}]`
         : JSON.stringify(honoPath);
-      return `  app.${method}(${pathArg}, ${b.handlerName});`;
+      return `  app.${method}(${pathArg}, ${guardArg(b)}${b.handlerName});`;
     })
     .join("\n");
 
-  return `${pathImport}${imports}
+  return `${pathImport}${guardImport(bindings)}${imports}
 
 function registerRoutes(app: import("hono").Hono): void {
 ${registrations}

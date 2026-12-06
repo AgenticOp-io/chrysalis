@@ -1,0 +1,19 @@
+{
+  "kind": "chrysalis.ollama-desk-surface",
+  "origin": "ollama server/routes.go @ b8db8d5 (parseGoRoutes -> 41 routes)",
+  "target": "claudedesk electron/embeddedLlm.ts (node-llama-cpp)",
+  "implemented": [
+    "GET /api/version",
+    "GET /api/tags",
+    "POST /api/pull",
+    "POST /api/generate",
+    "GET /v1/models",
+    "POST /v1/chat/completions"
+  ],
+  "holes": {
+    "native-runner": ["POST /api/chat", "POST /api/embed", "POST /api/embeddings", "POST /v1/completions", "POST /v1/embeddings", "POST /v1/responses", "POST /v1/messages", "POST /v1/audio/*"],
+    "model-store": ["POST /api/create", "POST /api/push", "POST /api/copy", "POST /api/show", "DELETE /api/delete", "POST /api/blobs/:digest", "GET /api/ps"],
+    "ollama-cloud-account": ["POST /api/me", "POST /api/signout", "GET /api/balance", "GET /api/usage", "POST /api/experimental/*"]
+  },
+  "note": "Hand-written Ollama-compatible subset, not emitted by Convert: the handlers call a native runner, so they stay holes until a runner contract exists."
+}

@@ -753,7 +753,7 @@ export function emitHubRoute(opts) {
     provenance: [webir.provenance("hub-ingest", `hub-lift:${language}`)],
   });
   const routeId = wr.route({
-    attrs: { method: route.method, path: route.path, pathParams },
+    attrs: { method: route.method, path: route.path, pathParams, ...(route.valueShapes ? { valueShapes: route.valueShapes } : {}) },
     handler: handlerId,
     origin,
     provenance: [webir.provenance("hub-ingest", `route:${language}`)],
