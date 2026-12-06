@@ -1383,7 +1383,10 @@ function normalizeEffectTag(raw) {
   if (/^cors\.allow\b/i.test(raw)) return ""; // invalid origin/methods form — drop
   const rate = parseRateLimitEffect(raw);
   if (rate) {
-    return rate.rpm == null ? "rate.limit" : `rate.limit rpm ${rate.rpm}`;
+    if (rate.rpm == null) return "rate.limit";
+    const burst = rate.burst != null ? ` burst ${rate.burst}` : "";
+    const by = rate.by === "ip" ? "" : rate.by === "header" ? ` key header ${rate.header}` : " key session";
+    return `rate.limit rpm ${rate.rpm}${burst}${by}`;
   }
   if (/^rate\.limit\b/i.test(raw)) return ""; // invalid budget form — drop
   const csrf = parseCsrfVerifyEffect(raw);

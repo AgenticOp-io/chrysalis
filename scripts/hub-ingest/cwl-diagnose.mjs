@@ -7,6 +7,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isCataloguedFullstackHole, lookupFullstackHole } from "./cwl-fullstack-holes.mjs";
 import { parseCwlModule } from "./cwl-parser.mjs";
+import { cwlEnforcementFacts } from "./cwl-enforce.mjs";
 
 export const CWL_DIAGNOSE_KIND = "chrysalis.cwl.diagnose";
 export const CWL_DIAGNOSE_SCHEMA_VERSION = 6;
@@ -155,6 +156,22 @@ export function diagnoseCwlSource(source, file = "input.cwl") {
     );
   }
 
+  // RFC-0048: module-level `mcp server` holes (the parser records them on the server, not on a route).
+  const srcLines = String(source).split(/\r?\n/);
+  for (const sv of mod.mcpServers ?? []) {
+    const idx = srcLines.findIndex((l) => /^\s*mcp\s+server\b/.test(l) && l.includes(JSON.stringify(sv.id)));
+    for (const reason of sv.holes ?? []) {
+      diagnostics.push({
+        severity: "info",
+        code: "catalogued-hole",
+        message: `${reason}: ${lookupFullstackHole(reason.split(":")[0])?.summary ?? "catalogued"}`,
+        line: idx >= 0 ? idx + 1 : 1,
+        character: 0,
+        endCharacter: idx >= 0 ? srcLines[idx].length : 1,
+      });
+    }
+  }
+
   const seen = new Map();
   for (const r of mod.routes ?? []) {
     const key = `${r.method} ${r.path}`;
@@ -227,6 +244,17 @@ export function diagnoseCwlSource(source, file = "input.cwl") {
       if (site.line != null) d.line = site.line;
       attachCharacter(d, site.character, site.endCharacter);
       diagnostics.push(d);
+    }
+
+    // RFC-0049/0050: facts the declaration leaves unnamed (reuses the enforce-facts holes).
+    for (const reason of cwlEnforcementFacts({ routes: [r] }).routes[0]?.holes ?? []) {
+      diagnostics.push(
+        attachCharacter(
+          { severity: "info", code: "catalogued-hole", message: `${reason}: ${lookupFullstackHole(reason)?.summary ?? "catalogued"}`, line: routeLine },
+          routeChar,
+          routeEnd,
+        ),
+      );
     }
 
     /** @type {Set<string>} */

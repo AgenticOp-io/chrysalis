@@ -197,6 +197,10 @@ function lowerObjectBody(ctx, obj, loc) {
   return lowerObjectEntriesBody(ctx, entries, loc);
 }
 
+function nonEmptyShapes(v) {
+  return v && (Object.keys(v.query ?? {}).length || Object.keys(v.body ?? {}).length) ? v : undefined;
+}
+
 /**
  * @param {object} opts
  */
@@ -543,6 +547,8 @@ export function liftCwlFileToWebir(opts) {
         name: r.name,
         line: r.line,
         pathParams: cwlPathParamsForWebir(r.path),
+        // RFC 0046 declared shapes; emitters enforce them (400 + reason).
+        valueShapes: nonEmptyShapes(r.valueShapes),
       },
       bodyId,
       handlerEffects: cwlEffectsToWebir(r.effects),

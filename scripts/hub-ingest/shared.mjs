@@ -101,20 +101,13 @@ export async function loadEmitter(target) {
         ? null
         : "packages/emit-hono/dist/index.js";
   if (target === "nextjs") return { kind: "nextjs-script" };
-  // Prefer convert root (same as loadWebir) — do not require cwd == monorepo root.
-  const candidates = [
-    join(CONVERT_ROOT, pkg),
-    join(process.cwd(), pkg),
-  ];
-  for (const entry of candidates) {
-    if (existsSync(entry)) {
-      const mod = await import(pathToFileURL(entry).href);
-      return { kind: "emit", emit: mod.emit };
-    }
+  // Module-relative only: a stray cwd must never pick a different emitter tree.
+  const entry = join(CONVERT_ROOT, pkg);
+  if (!existsSync(entry)) {
+    throw new Error(`Cannot resolve emit backend "${target}". Tried:\n  - ${entry}`);
   }
-  throw new Error(
-    `Cannot resolve emit backend "${target}". Tried:\n  - ${candidates.join("\n  - ")}`,
-  );
+  const mod = await import(pathToFileURL(entry).href);
+  return { kind: "emit", emit: mod.emit };
 }
 
 export function guessRoutePath(file) {

@@ -262,9 +262,9 @@ describe("strategic plan deliverables", () => {
     expect(del?.params).toEqual([{ name: "id", source: "path" }]);
     const search = converted.find((r: any) => r.method === "GET" && r.path === "/search");
     expect(search?.params).toEqual([
-      { name: "q", source: "query", default: "" },
-      { name: "limit", source: "query", default: 10 },
-      { name: "bare", source: "query" },
+      { name: "q", source: "query", default: "", shape: { kind: "string" } },
+      { name: "limit", source: "query", default: 10, shape: { kind: "int" } },
+      { name: "bare", source: "query", shape: { kind: "string" } },
     ]);
     // Hyphenated OpenAPI query names skipped (IDENT-safe only).
     expect(search?.params?.some((p: any) => p.name === "x-sort")).toBe(false);
@@ -284,9 +284,9 @@ describe("strategic plan deliverables", () => {
     const cwlText = readFileSync(report.cwlPath, "utf8");
     expect(cwlText).toMatch(/@route DELETE "\/items\/:id"/);
     expect(cwlText).toMatch(/status 201;/);
-    expect(cwlText).toMatch(/query q = "";/);
-    expect(cwlText).toMatch(/query limit = 10;/);
-    expect(cwlText).toMatch(/query bare;/);
+    expect(cwlText).toMatch(/query q: string = "";/);
+    expect(cwlText).toMatch(/query limit: int = 10;/);
+    expect(cwlText).toMatch(/query bare: string;/);
     expect(cwlText).not.toMatch(/query x-sort/);
     expect(cwlText).toMatch(/header authorization;/);
     expect(cwlText).toMatch(/cookie session;/);
@@ -365,6 +365,52 @@ describe("strategic plan deliverables", () => {
     expect(proj.holeFree).toBe(6);
     expect(proj.withStatus).toBe(2);
     expect(proj.objectBodies).toBe(5);
+  });
+
+  test("OpenAPI schemas -> CWL value shapes (RFC-0046), parse back, losses are holes", async () => {
+    const { renderOpenApiCwl, openApiSchemaToValueShape } = await import(
+      resolve(ROOT, "scripts/hub-ingest/hub-openapi-to-cwl.mjs")
+    );
+    const { parseCwlModule } = await import(resolve(ROOT, "scripts/hub-ingest/cwl-parser.mjs"));
+    const doc = JSON.parse(readFileSync(resolve(ROOT, "fixtures/hub-openapi-value-shapes/openapi.json"), "utf8"));
+    const { text } = renderOpenApiCwl(doc);
+    expect(text).toContain('query q: string(min=1, max=80, pattern="[a-z ]+") required;');
+    expect(text).toContain("query page: int(min=1, max=500) = 1;");
+    expect(text).toContain('query sort: enum("asc", "desc");');
+    expect(text).toContain("body email: string(max=254) required;");
+    expect(text).toContain("body age: int(min=0, max=150);");
+    expect(text).toContain("hole shape-type-number:price;");
+    expect(text).toContain("hole shape-pattern:slug;"); // unanchored pattern != anchored CWL pattern
+    expect(text).toContain("hole shape-type-array:tags;");
+
+    const mod: any = parseCwlModule(text);
+    const routes: any[] = mod.routes ?? mod.module?.routes ?? [];
+    const search = routes.find((r) => r.path === "/search");
+    expect(search.valueShapes.query.q).toEqual({ kind: "string", min: 1, max: 80, pattern: "[a-z ]+", required: true });
+    expect(search.valueShapes.query.page).toEqual({ kind: "int", min: 1, max: 500 });
+    expect(search.valueShapes.query.sort).toEqual({ kind: "enum", enum: ["asc", "desc"] });
+    const users = routes.find((r) => r.path === "/users");
+    expect(users.valueShapes.body.role).toEqual({ kind: "enum", enum: ["admin", "user"] });
+
+    expect(openApiSchemaToValueShape({ type: "integer", minimum: 0.5 }, false).losses).toEqual(["shape-minimum"]);
+    expect(openApiSchemaToValueShape({ type: "string", format: "email" }, false).losses).toEqual(["shape-format"]);
+    expect(openApiSchemaToValueShape({ $ref: "#/x" }, false)).toEqual({ shape: null, losses: ["shape-ref"] });
+  });
+
+  test("MCP SDK (zod) server -> CWL mcp server with value shapes, parses back, losses are holes", async () => {
+    const { mcpSdkToCwl } = await import(resolve(ROOT, "scripts/hub-ingest/mcp-sdk-peel.mjs"));
+    const { parseCwlModule } = await import(resolve(ROOT, "scripts/hub-ingest/cwl-parser.mjs"));
+    const { text, holes } = mcpSdkToCwl(readFileSync(resolve(ROOT, "fixtures/hub-mcp-sdk-server/server.ts"), "utf8"));
+    expect(text).toContain('tool search_orders(query: string(min=1, max=80) required, status: enum("open", "shipped", "cancelled"), limit: int(min=1, max=100)) -> json;');
+    expect(text).toContain('tool get_order(orderId: string(pattern="ord_[0-9]+") required) -> json;');
+    expect(holes).toEqual(expect.arrayContaining(["shape-email:cancel_order.reason", "mcp-param-dropped:update_address.address", "mcp-param-dropped:update_address.priority", "mcp-resource-unsupported:config"]));
+    const mod: any = parseCwlModule(text);
+    const sv = mod.mcpServers[0];
+    expect(sv.id).toBe("orders");
+    expect(sv.holes).toEqual([]);
+    expect(sv.tools.map((t: any) => t.name)).toEqual(["search_orders", "get_order", "cancel_order", "update_address"]);
+    expect(sv.tools[0].params[2].shape).toEqual({ kind: "int", min: 1, max: 100 });
+    expect(sv.tools[1].params[0].shape).toEqual({ kind: "string", pattern: "ord_[0-9]+", required: true });
   });
 
   test("OpenAPI/HAR cookie request-surface deepen (G10031)", async () => {
@@ -471,9 +517,9 @@ describe("strategic plan deliverables", () => {
     const openapiRoutes = openApiDocToCwlRoutes(openapiDoc);
     const search = openapiRoutes.find((r: any) => r.method === "GET" && r.path === "/search");
     expect(search?.params?.filter((p: any) => p.source === "query")).toEqual([
-      { name: "q", source: "query", default: "" },
-      { name: "limit", source: "query", default: 10 },
-      { name: "bare", source: "query" },
+      { name: "q", source: "query", default: "", shape: { kind: "string" } },
+      { name: "limit", source: "query", default: 10, shape: { kind: "int" } },
+      { name: "bare", source: "query", shape: { kind: "string" } },
     ]);
     // Hyphenated query names skipped; schema-only stays name-only (no invent default).
     expect(search?.params?.some((p: any) => p.name === "x-sort")).toBe(false);
@@ -508,9 +554,9 @@ describe("strategic plan deliverables", () => {
     expect(parseHarQueryParams(qsOnly.query)).toEqual([{ name: "q", source: "query", default: "from-qs" }]);
 
     const openapiCwl = readFileSync(resolve(ROOT, "fixtures/hub-gold-openapi-cwl/routes.cwl"), "utf8");
-    expect(openapiCwl).toMatch(/query q = "";/);
-    expect(openapiCwl).toMatch(/query limit = 10;/);
-    expect(openapiCwl).toMatch(/query bare;/);
+    expect(openapiCwl).toMatch(/query q: string = "";/);
+    expect(openapiCwl).toMatch(/query limit: int = 10;/);
+    expect(openapiCwl).toMatch(/query bare: string;/);
     expect(openapiCwl).not.toMatch(/query x-sort/);
     const harCwl = readFileSync(resolve(ROOT, "fixtures/hub-gold-har-cwl/routes.cwl"), "utf8");
     expect(harCwl).toMatch(/query q = "widget";/);

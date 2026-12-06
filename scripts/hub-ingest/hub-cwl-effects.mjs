@@ -404,12 +404,17 @@ export function parseCacheMaxAgeEffect(raw) {
  */
 export function parseRateLimitEffect(raw) {
   const t = String(raw ?? "").trim().toLowerCase();
-  if (t === "rate.limit") return { rpm: null };
-  const m = /^rate\.limit\s+rpm\s+(\d+)$/.exec(t);
+  if (t === "rate.limit") return { rpm: null, burst: null, by: "ip", header: null };
+  // RFC-0050: optional `burst <n>` and `key ip|session|header <name>` after rpm.
+  const m = /^rate\.limit\s+rpm\s+(\d+)(?:\s+burst\s+(\d+))?(?:\s+key\s+(ip|session|header\s+[a-z][a-z0-9-]*))?$/.exec(t);
   if (!m) return null;
   const rpm = Number(m[1]);
   if (!Number.isInteger(rpm) || rpm < 1 || rpm > 1_000_000) return null;
-  return { rpm };
+  const burst = m[2] == null ? null : Number(m[2]);
+  if (burst != null && (burst < 1 || burst > 1_000_000)) return null;
+  const k = m[3] ?? "ip";
+  const isHdr = k.startsWith("header");
+  return { rpm, burst, by: isHdr ? "header" : k, header: isHdr ? k.split(/\s+/)[1] : null };
 }
 
 /**
