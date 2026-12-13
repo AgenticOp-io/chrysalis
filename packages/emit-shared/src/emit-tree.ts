@@ -985,8 +985,11 @@ function emitDataStmt(ctx: EmitCtx, n: NodeBase): string {
         if (ctx.returnMode === "function") return "return;";
         return p.respondBuffered();
       }
-      if (callee === "__return_json") {
+      // A handler body whose value is a bare object/array literal (CWL `return { ... }`) is the JSON reply, not a discarded expression.
+      const tailLiteral = isHandlerTailJsonLiteral(ctx.returnMode, callee);
+      if (callee === "__return_json" || tailLiteral) {
         ctx.hasTerminalResponse = true;
+        if (tailLiteral) args.splice(0, args.length, emitExpr(ctx, n.id));
         if (args.length > 0) {
           if (p.id === "hono") {
             // When a preceding `http.error` effect set a non-200 `__status`
@@ -994,7 +997,7 @@ function emitDataStmt(ctx: EmitCtx, n: NodeBase): string {
             // would force a `ContentfulStatusCode` cast/import, so buffer the JSON
             // and respond via `__respond`, which sniffs JSON (`application/json`)
             // and applies `__status` — matching the PHP echo+json_encode path.
-            if (ctx.statusVarUsed) {
+            if (ctx.statusVarUsed || tailLiteral) {
               ctx.htmlBufferUsed = true;
               return `__html += JSON.stringify(${args[0]});\n${p.respondBuffered()}`;
             }
@@ -1013,6 +1016,8 @@ function emitDataStmt(ctx: EmitCtx, n: NodeBase): string {
         ctx.hasTerminalResponse = true;
         return p.respondBuffered();
       }
+      // CWL effect/middleware markers have no runtime function; the declaration lives in @chrysalis-effects and is enforced by the effect layer (Secure), so a call would be a ReferenceError (500).
+      if (/^__cwl_(effect|middleware)_/.test(callee)) return `/* declared ${callee.slice(6)} */`;
       return `${emitKnownCall(ctx, callee, args)}${emitPhpAttributesSuffix(n)};`;
     }
     case "literal":
@@ -1076,6 +1081,10 @@ function indentBlock(s: string): string {
 }
 
 /** True when control cannot fall through past `id` (handler epilogue not needed). */
+function isHandlerTailJsonLiteral(mode: string, callee: string): boolean {
+  return mode === "handler" && (callee === "__object_literal" || callee === "__array_literal");
+}
+
 function nodeEndsWithTerminalReturn(m: Module, id: NodeId): boolean {
   const n = m.nodes.get(id);
   if (!n) return false;
@@ -1092,7 +1101,7 @@ function nodeEndsWithTerminalReturn(m: Module, id: NodeId): boolean {
     }
     case "call": {
       const c = String(n.attrs.callee);
-      return c === "__return" || c === "__return_json" || c === "__exit" || c === "__throw";
+      return c === "__return" || c === "__return_json" || c === "__exit" || c === "__throw" || isHandlerTailJsonLiteral("handler", c);
     }
     case "if": {
       if (!n.attrs.hasElse) return false;
