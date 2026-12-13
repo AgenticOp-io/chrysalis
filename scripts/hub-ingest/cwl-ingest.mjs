@@ -202,6 +202,33 @@ function nonEmptyShapes(v) {
 }
 
 /**
+ * RFC 0048: an mcp server is reached over HTTP at its `at` path (default /mcp). One POST route per distinct path.
+ * The source declares tool signatures only, never tool bodies, so the reply is an honest JSON not-implemented
+ * answer plus a hole per tool. Param shapes live in a JSON-RPC body, so Secure enforces them, not flat route shapes.
+ */
+export function cwlMcpServerRoutes(servers) {
+  const byPath = new Map();
+  for (const sv of servers ?? []) byPath.set(sv.at, [...(byPath.get(sv.at) ?? []), sv]);
+  return [...byPath].map(([path, svs]) => ({
+    method: "POST",
+    path,
+    name: "mcp_" + svs.map((sv) => sv.id).join("_").replace(/[^A-Za-z0-9_]/g, "_"),
+    line: 1,
+    surfaceKind: "api",
+    effects: [],
+    valueShapes: { query: {}, body: {} },
+    attachmentHoles: svs.flatMap((sv) => sv.tools.map((t) => `mcp-tool-impl:${sv.id}/${t.name}`)),
+    body: {
+      kind: "object",
+      entries: [
+        { key: "jsonrpc", value: { kind: "literal", value: "2.0" } },
+        { key: "error", value: { kind: "literal", value: "mcp-tool-not-implemented" } },
+      ],
+    },
+  }));
+}
+
+/**
  * @param {object} opts
  */
 export function liftCwlFileToWebir(opts) {
@@ -223,11 +250,12 @@ export function liftCwlFileToWebir(opts) {
   if (parsed.moduleAuthUses?.length) {
     liftCwlAuthPresetsToWebir(parsed.moduleAuthUses, { file, builder, wr: wrBuilders, webir });
   }
-  if (parsed.routes.length === 0 && middlewareUseCount === 0) {
+  const routes = [...parsed.routes, ...cwlMcpServerRoutes(parsed.mcpServers)];
+  if (routes.length === 0 && middlewareUseCount === 0) {
     return { routeCount: 0, astRouteCount: 0, usedAst: false, middlewareUseCount, middlewareRootCount };
   }
 
-  for (const r of parsed.routes) {
+  for (const r of routes) {
     let valueId;
     const loc = { file, line: r.line };
     ctx.multipartFields = r.handlerMultipartFields ?? [];
@@ -556,8 +584,8 @@ export function liftCwlFileToWebir(opts) {
   }
 
   return {
-    routeCount: parsed.routes.length,
-    astRouteCount: parsed.routes.length,
+    routeCount: routes.length,
+    astRouteCount: routes.length,
     usedAst: true,
     middlewareUseCount,
     middlewareRootCount,

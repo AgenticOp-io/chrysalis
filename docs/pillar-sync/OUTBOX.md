@@ -1872,3 +1872,17 @@ OPTION: A
 SHA: bc7d43e2
 TOKENS: CONVERT_GRAVITY_OK · CONVERT_WHOLE_SYSTEM_OK · WPTP_CONVERT_ORBIT_OK
 ```
+
+---
+
+## 2026-12-12 - convert-mcp-route-lowering (ask to security)
+
+**To:** security
+**Status:** Convert `candidate/convert-mcp-route-lowering`. Cause of the 404 on legit `/mcp` attack-corpus cases: `mcp server` was parsed (CWL, `mcpServers[].at`) but never lowered by Convert's `cwl-ingest`, so the emitted Hono app had no `/mcp` route. Not a CWL defect (RFC 0048 leaves WebIR lowering to Convert). Fixed in Convert: one `POST <at>` route per distinct server path, JSON reply `{"jsonrpc":"2.0","error":"mcp-tool-not-implemented"}`, one hole per tool (`mcp-tool-impl:<server>/<tool>`) because source declares signatures, never tool bodies.
+
+Needed from Security (the gate and drift check live there; not edited by Convert):
+1. `packages/cwl-bridge/code-drift.mjs`: treat each `mcp server ... at <path>` (default `/mcp`) as a declared `POST <path>` route. With the Convert fix the clean emit now reports `addedRoutes: ["POST /mcp"]` and `scripts/attack-corpus-smoke.mjs` fails at the "clean emit drifts" assert until this lands.
+2. `scripts/attack-corpus-smoke.mjs`: drop the non-JSON tolerance for `expect: pass` cases (the `gaps` branch): assert `origin.json` and `origin.status` is 2xx, so a 404 or HTML origin reply fails the gate. All four legit routes (including both mcp ones) should be JSON after Convert 65b2293d plus this branch.
+3. Param shapes for MCP tools are not enforced by the emitted origin (they sit in the JSON-RPC body); Secure remains the enforcer for `HX-VALUE-DRIFT` on them.
+
+MANAGER TODO: merge Convert candidate after Security lands items 1-2; do not deploy.
